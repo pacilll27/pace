@@ -93,9 +93,8 @@ fn tool_row(g: &'static ToolGroup, pinned: bool) -> ListRow<'static> {
     let face = TrailingFace::Icon(IconSpec::svg(IconId::new("pin")));
     row = if pinned { row.trailing_part(PIN, face, pin_name) } else { row.trailing_part_revealed(PIN, face, pin_name) };
     let tip = match g.availability {
-        Availability::Ready => tl!("Available").to_string(),
-        Availability::Planned(m) => format!("{} {m} — {}", tl!("Planned for milestone"), tl!("open to see what it will include")),
         Availability::Provider => tl!("Optional: needs an AI provider you configure").into(),
+        Availability::Ready | Availability::Planned(_) => tl!("Available").to_string(),
     };
     row.tooltip(tip)
 }
@@ -172,7 +171,7 @@ fn item_row(g: &'static ToolGroup, item: &'static ToolItem) -> ListRow<'static> 
     let ready = item.availability == Availability::Ready;
     let chip = match item.availability {
         Availability::Ready => tl!("Ready"),
-        Availability::Planned(m) => m,
+        Availability::Planned(_) => "",
         Availability::Provider => "AI",
     };
     let badge = Badge::new(tl!(chip).to_owned()).variant(Variant::look(Emphasis::Soft, if ready { Tone::Good } else { Tone::Neutral }));
@@ -180,7 +179,7 @@ fn item_row(g: &'static ToolGroup, item: &'static ToolItem) -> ListRow<'static> 
     if ready {
         row.hue(data_hue(g), HueTarget::Icon).tooltip(format!("{} — {}", tl!(item.label), item.command))
     } else {
-        row.ink(RowInk::Dimmed).tooltip(tl!("Planned").to_owned())
+        row.ink(RowInk::Dimmed).tooltip(tl!("Not available yet").to_owned())
     }
 }
 
@@ -190,9 +189,6 @@ fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) 
     if g.id == "edit" {
         edit_panel(app, ui, g);
         return;
-    }
-    if let Availability::Planned(m) = g.availability {
-        caption_row(ui, &format!("{} {m}. {}", tl!("Coming in milestone"), tl!("Items marked Ready work today.")), false);
     }
     if g.id == "measure" {
         crate::measure_ui::panel(app, ui);

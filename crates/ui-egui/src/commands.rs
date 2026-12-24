@@ -475,6 +475,10 @@ impl PdfCraftApp {
             "create.clipboard" => self.create_from_clipboard(),
             "optimize.reduce" => self.reduce_file_size(ctx),
             "help.shortcuts" => self.open_shortcuts(ctx),
+            "help.version" => {
+                let version = pdfcraft_engine::build_info::version();
+                self.notify_fmt("PACE {version}", &[("version", &version)]);
+            }
             "help.about" => self.open_about(craft::ui::patterns::form_dialogs::AboutTab::default()),
             "help.check_updates" => self.check_for_updates(),
             _ => return None,

@@ -51,27 +51,26 @@ fn query_stamp(query: &str) -> u64 {
     hasher.finish()
 }
 
-/// One tool's tile: its icon and name, then the `items` the search found it by or, when there are
-/// none, its availability (a planned tool is dimmed with its milestone).
+/// The line under a tool's name: the items a search found it by, or a provider badge. A group the
+/// catalogue still marks planned shows no milestone counter.
+fn tile_note(g: &ToolGroup, items: &[&'static str]) -> String {
+    if !items.is_empty() {
+        return items.iter().take(MATCHES_SHOWN).map(|l| tl!(l)).collect::<Vec<_>>().join(" · ");
+    }
+    match g.availability {
+        Availability::Ready | Availability::Planned(_) => String::new(),
+        Availability::Provider => g.badge.map(|b| tl!(b).to_owned()).unwrap_or_default(),
+    }
+}
+
+/// One tool's tile: its icon and name, then the `items` the search found it by.
 fn tile(g: &'static ToolGroup, items: &[&'static str]) -> Tile<'static> {
     let mut tile = Tile::new(tl!(g.label).to_owned())
         .icon(IconSpec::svg(IconId::new(g.icon)))
         .hue(DataColor::new(Color32::from_rgb(g.hue[0], g.hue[1], g.hue[2])));
-    // What found the tool, or else whether it works today.
-    let note = if items.is_empty() {
-        match g.availability {
-            Availability::Ready => String::new(),
-            Availability::Planned(m) => format!("{} · {m}", tl!("Planned")),
-            Availability::Provider => g.badge.map(|b| tl!(b).to_owned()).unwrap_or_default(),
-        }
-    } else {
-        items.iter().take(MATCHES_SHOWN).map(|l| tl!(l)).collect::<Vec<_>>().join(" · ")
-    };
+    let note = tile_note(g, items);
     if !note.is_empty() {
         tile = tile.detail(note);
-    }
-    if g.availability != Availability::Ready {
-        return tile.dimmed();
     }
     match g.badge {
         Some(b) => {
@@ -188,5 +187,15 @@ mod tests {
         assert_eq!(by_english, Some(Vec::new()), "the English name still finds the tool");
         assert_eq!(by_translation, Some(Vec::new()), "and so does its translation");
         assert_eq!(unrelated, None);
+    }
+
+    #[test]
+    fn a_visible_tool_does_not_advertise_its_milestone() {
+        let edit = group("edit");
+        assert!(matches!(edit.availability, catalog::Availability::Planned(_)), "Edit a PDF is still marked planned in the catalogue");
+        assert!(catalog::group_is_visible(edit), "Edit a PDF stays listed while it has shipped items");
+        let note = tile_note(edit, &[]);
+        assert!(note.is_empty(), "a listed tool shows no milestone: {note}");
+        assert!(!note.contains("M7") && !note.contains("Planned"));
     }
 }

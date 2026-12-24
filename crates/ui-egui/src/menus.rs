@@ -218,7 +218,7 @@ const SIGN: &[&str] = &[
     "sign.panel",
 ];
 const WINDOW: &[&str] = &["view.next_tab", "view.previous_tab"];
-const HELP: &[&str] = &["help.shortcuts"];
+const HELP: &[&str] = &["help.shortcuts", "help.version"];
 
 /// Where the menu bar lists command `id`: the English titles of its menu and submenu, top menu first,
 /// as [`MenuBar`] builds them. The shortcuts window groups its rows by them. `None` for a command
@@ -436,6 +436,8 @@ impl PdfCraftApp {
         let (english, shortcut) = match commands::command(id) {
             Some(spec) => {
                 let current = commands::current_label(spec, &self.session, self.active_ids().map(|(_, doc)| doc));
+                // The version is on the row itself, so Help shows which build is running.
+                let current = if id == "help.version" { format!("{current} {}", pdfcraft_engine::build_info::version()) } else { current };
                 (crate::i18n::menu_label(id, &current), spec.shortcut_for(mac).or((id == "edit.copy").then_some(crate::commands::COPY)))
             }
             None => match extra(id) {

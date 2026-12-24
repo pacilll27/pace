@@ -14,7 +14,7 @@ use craft::ui::buttons::IconButton;
 use craft::ui::contract::overlay::Anchor;
 use craft::ui::contract::{ActivateOn, Bind, CollectionEvent, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::layout_components::Row;
-use craft::ui::list::{List, ListRow, RowInk};
+use craft::ui::list::{List, ListRow};
 use craft::ui::menu::Menu;
 use craft::ui::primitives::IconSpec;
 use pdfcraft_engine::Edit;
@@ -55,7 +55,7 @@ enum Line {
         act: Option<Act>,
         /// Whether the row works now: needs page assembly allowed.
         enabled: bool,
-        /// Not in PdfCraft yet: shown dimmed, as Acrobat lists it, and says it is planned when hovered.
+        /// Not shipped yet: left out of the list.
         later: bool,
         /// Starts a group: room above it.
         space: bool,
@@ -144,17 +144,18 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         row("tag", "Page labels", Some(Act::Command("page.number")), true, false, true),
         row("info", "Page properties", Some(Act::Command("page.properties")), true, false, false),
     ];
+    lines.retain(|line| !matches!(line, Line::Row { later: true, .. }));
     let out = List::<usize>::new(tl!("Page actions").to_owned())
         .select(SelectMode::Single)
         .activate(ActivateOn::Click)
         .selection(Bind::given(Selection::default()))
         .show_items(ui, &Rows(lines.len()), &mut |at, _| match lines.get(*at) {
-            Some(Line::Row { icon, label, enabled, later, space, .. }) => {
+            Some(Line::Row { icon, label, enabled, space, .. }) => {
                 let mut row = ListRow::new(tl!(label).to_owned()).icon(IconSpec::svg(IconId::new(icon))).enabled(*enabled).space_above(*space);
                 if *label == "Insert" {
                     row = row.row_menu();
                 }
-                if *later { row.ink(RowInk::Dimmed).tooltip(tl!("Planned").to_owned()) } else { row }
+                row
             }
             None => ListRow::spacer(),
         });

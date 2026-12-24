@@ -129,13 +129,12 @@ pub(super) fn actions_menu(app: &PdfCraftApp, ui: &mut egui::Ui, opener: &egui::
     item.actions.get(picked).and_then(|id| pdfcraft_engine::commands::command(id)).map(|spec| spec.id)
 }
 
-/// One row of the Edit panel: a monochrome icon and the label, as Acrobat draws them. A planned
-/// item is dimmed and says when it ships when hovered; `menu` adds the row's More button.
+/// One row of the Edit panel: a monochrome icon and the label, as Acrobat draws them. `menu` adds
+/// the row's More button. Unshipped items are filtered out before this row is drawn.
 fn tool_row(ui: &mut egui::Ui, icon: &'static str, label: &str, availability: Availability, menu: bool) -> egui::Response {
     let mut row = ListRow::new(label.to_string()).icon(IconSpec::svg(IconId::new(icon)));
     row = match availability {
-        Availability::Ready => row,
-        Availability::Planned(m) => row.ink(RowInk::Dimmed).tooltip(format!("{} {m}", tl!("Planned for milestone"))),
+        Availability::Ready | Availability::Planned(_) => row,
         Availability::Provider => row.ink(RowInk::Dimmed).tooltip(tl!("Optional: needs an AI provider you configure").to_string()),
     };
     if menu {
