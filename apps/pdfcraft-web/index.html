@@ -4,6 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PACE — PDF Assembly & Compilation Engine</title>
+    <!-- Relative, so a deploy under /indev/pace/ does not ask the site root for /favicon.ico. -->
+    <link rel="icon" href="favicon.ico" sizes="any" />
+    <link rel="icon" href="favicon.png" type="image/png" />
+    <link data-trunk rel="copy-file" href="favicon.ico" />
+    <link data-trunk rel="copy-file" href="favicon.png" />
+    <link data-trunk rel="copy-file" href="favicon-150x150.png" />
     <!-- Keep the tab title fixed: the wasm build must not rename it. -->
     <script>
       (function () {
