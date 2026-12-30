@@ -357,7 +357,8 @@ impl PdfCraftApp {
         }
         // The browser save picker needs the finished bytes, so the copy is made first and saved after.
         if self.host.files().browser_saves() {
-            self.run_optimize(ctx, id, Reduce, &settings, &[], None);
+            let draft = crate::optimize_ui::OptimizeDraft { settings, ..Default::default() };
+            self.run_optimize(ctx, id, Reduce, &draft, None);
             return;
         }
         let Some(doc) = self.session.get(id) else { return };
@@ -476,6 +477,7 @@ impl PdfCraftApp {
                         saved(app, path.to_string_lossy().into_owned());
                     }
                 }
+                Picked::Saved { path, .. } => saved(app, path.to_string_lossy().into_owned()),
                 Picked::Downloaded(file) => saved(app, file),
                 Picked::Failed(e) => app.notify_fmt("Couldn't write {path}: {e}", &[("path", &name), ("e", &e)]),
                 Picked::Cancelled | Picked::Unavailable(_) | Picked::Contents(_) => {}
