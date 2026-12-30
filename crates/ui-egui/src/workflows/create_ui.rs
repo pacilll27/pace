@@ -263,6 +263,11 @@ impl PdfCraftApp {
         if let Err(e) = self.session.optimize_job(id, &settings, &[]) {
             return self.save_optimized(id, Reduce, Err(e), None);
         }
+        // The browser save picker needs the finished bytes, so the copy is made first and saved after.
+        if self.host.files().browser_saves() {
+            self.run_optimize(ctx, id, Reduce, &settings, &[], None);
+            return;
+        }
         let Some(doc) = self.session.get(id) else { return };
         let name = optimized_name(&doc.name, Reduce);
         let folder = doc.path.as_deref().and_then(|p| Path::new(p).parent()).map(Path::to_path_buf);
@@ -360,6 +365,19 @@ impl PdfCraftApp {
         let mut request = PickRequest::save("reduce").file_name(name.clone()).filter("PDF", &["pdf"]);
         if let Some(folder) = &folder {
             request = request.default_directory(folder.clone());
+        }
+        if self.host.files().browser_saves() {
+            self.save_bytes(request, bytes.to_vec(), move |app, _, picked| match picked {
+                Picked::Paths(paths) => {
+                    if let Some(path) = paths.first() {
+                        saved(app, path.to_string_lossy().into_owned());
+                    }
+                }
+                Picked::Downloaded(file) => saved(app, file),
+                Picked::Failed(e) => app.notify_fmt("Couldn't write {path}: {e}", &[("path", &name), ("e", &e)]),
+                Picked::Cancelled | Picked::Unavailable(_) | Picked::Contents(_) => {}
+            });
+            return;
         }
         self.pick_file(request, None, move |app, _, picked| {
             if let Some(path) = picked.paths().into_iter().next() {
@@ -563,6 +581,34 @@ mod tests {
         h.run_steps(3);
         assert_eq!(files.file(&out).unwrap(), b"keep this file");
         h.get_by_label_contains("No copy was saved");
+    }
+
+    /// The browser cannot name a save path before the bytes exist, and `pick` refuses that save.
+    #[test]
+    fn reduce_file_size_on_the_web_compresses_before_it_saves() {
+        let out = PathBuf::from("notes (reduced).pdf");
+        let files = Arc::new(ScriptedFiles::held().in_browser());
+        let jobs = Arc::new(ManualJobs::new());
+        let mut h = reducing(files.clone(), jobs.clone(), text_pdf("Minutes of the harbour board"));
+        while jobs.run_all() > 0 {
+            h.run_steps(2);
+        }
+        let ctx_h = h.ctx.clone();
+        h.state_mut().reduce_file_size(&ctx_h);
+        h.run_steps(2);
+        assert!(files.requests().is_empty(), "no save is asked before the copy exists");
+        assert!(h.state().optimize_run.is_some(), "compression starts without a save path");
+        jobs.run_all();
+        h.run_steps(3);
+        assert_eq!(files.open(), 1, "the save is asked once the copy exists");
+        assert_eq!(files.requests().len(), 1);
+        assert_eq!(files.requests()[0].file_name.as_deref(), Some("notes (reduced).pdf"));
+        files.answer(Picked::Paths(vec![out.clone()]));
+        h.run_steps(2);
+        let written = files.file(&out).expect("the browser save keeps the reduced copy");
+        let text = reopened_text(written);
+        assert!(text.contains("Minutes of the harbour board"), "the copy reopens with its text: {text:?}");
+        h.get_by_label_contains("% smaller");
     }
 
     #[test]

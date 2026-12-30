@@ -49,6 +49,20 @@ impl PdfCraftApp {
         id
     }
 
+    /// Hand finished `bytes` to the host's save, and run `then` with the answer on the pass that
+    /// takes it. The browser refuses a save asked through [`Self::pick_file`]: its save picker
+    /// needs the bytes.
+    pub(crate) fn save_bytes(
+        &mut self,
+        request: PickRequest,
+        bytes: Vec<u8>,
+        then: impl FnOnce(&mut PdfCraftApp, &egui::Context, Picked) + 'static,
+    ) -> PickId {
+        let id = self.host.files().save(request, bytes);
+        self.picks.waiting.insert(id, (None, Box::new(then)));
+        id
+    }
+
     /// [`Self::pick_file`] for one path: `then` gets the first chosen path, and nothing runs when
     /// the picker is cancelled. On the web the path is the browser's file name.
     pub(crate) fn pick_first(
