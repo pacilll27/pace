@@ -6,11 +6,11 @@ use craft::theme::{
 use craft::ui::buttons::Button;
 use craft::ui::choice::{Checkbox, Segmented};
 use craft::ui::contract::{
-    ActivateOn, Bind, CollectionEvent, Entry, Outcome as _, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
-    Sizing, clicked,
+    ActivateOn, Bind, CollectionEvent, Entry, Outcome as _, Props as _, RowAlign, Scroll, SelectMode, Show as _, ShowCollection as _,
+    ShowContainer as _, Sizing, clicked,
 };
 use craft::ui::display::Badge;
-use craft::ui::layout_components::Stack;
+use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::{HueTarget, List, ListRow, RowEvent, RowInk, TrailingFace, TrailingPart};
 use craft::ui::primitives::IconSpec;
 use craft::ui::style::DataColor;
@@ -84,17 +84,18 @@ pub fn left_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 
 /// One tool-group row: its icon, label, badge and the pin part.
 fn tool_row(g: &'static ToolGroup, pinned: bool) -> ListRow<'static> {
-    let mut row = ListRow::new(tl!(g.label).to_owned()).icon(IconSpec::svg(IconId::new(g.icon)));
+    let mut row = ListRow::new(tl!(g.label).to_owned()).space_above(true).icon(IconSpec::svg(IconId::new(g.icon)));
     row = row.hue(data_hue(g), HueTarget::Icon);
     if let Some(b) = g.badge {
-        row = row.trailing_named(tl!(b).to_owned(), tl!(b).to_owned());
+        let badge = Badge::new(tl!(b).to_owned()).variant(Variant::look(Emphasis::Soft, Tone::Info));
+        row = row.trailing_field(badge, |_| {});
     }
     let pin_name = if pinned { tl!("Unpin from Home") } else { tl!("Pin to Home") }.to_owned();
     let face = TrailingFace::Icon(IconSpec::svg(IconId::new("pin")));
     row = if pinned { row.trailing_part(PIN, face, pin_name) } else { row.trailing_part_revealed(PIN, face, pin_name) };
     let tip = match g.availability {
-        Availability::Provider => tl!("Optional: needs an AI provider you configure").into(),
         Availability::Ready | Availability::Planned(_) => tl!("Available").to_string(),
+        Availability::Provider => tl!("Optional: needs an AI provider you configure").into(),
     };
     row.tooltip(tip)
 }
@@ -113,8 +114,7 @@ pub(super) fn all_tools_width(ui: &egui::Ui, expanded: bool) -> f32 {
     {
         return width;
     }
-    let shown = visible_tools(expanded);
-    let rows = shown.iter().map(|group| tool_row(group, true).measure_in(ui, craft::behavior::Proposal::Ideal).x);
+    let rows = visible_tools(expanded).iter().map(|group| tool_row(group, true).measure_in(ui, craft::behavior::Proposal::Ideal).x);
     let width = (rows.fold(0.0, f32::max) + 2.0 * env.tokens.space.pad.regular).ceil();
     ui.data_mut(|data| data.insert_temp(cache, (std::sync::Arc::clone(&env.tokens), width)));
     width
@@ -167,20 +167,22 @@ enum Line {
     Item(&'static ToolItem),
 }
 
-/// One item row: its icon, label and the availability chip.
+/// One item row: its icon, label and the availability chip, if it has one.
 fn item_row(g: &'static ToolGroup, item: &'static ToolItem) -> ListRow<'static> {
     let ready = item.availability == Availability::Ready;
-    let chip = match item.availability {
-        Availability::Ready => tl!("Ready"),
-        Availability::Planned(_) => "",
-        Availability::Provider => "AI",
-    };
-    let badge = Badge::new(tl!(chip).to_owned()).variant(Variant::look(Emphasis::Soft, if ready { Tone::Good } else { Tone::Neutral }));
-    let row = ListRow::new(tl!(item.label).to_owned()).icon(IconSpec::svg(IconId::new(item.icon))).trailing_field(badge, |_| {});
-    if ready {
-        row.hue(data_hue(g), HueTarget::Icon).tooltip(format!("{} — {}", tl!(item.label), item.command))
-    } else {
-        row.ink(RowInk::Dimmed).tooltip(tl!("Not available yet").to_owned())
+    let mut row = ListRow::new(tl!(item.label).to_owned()).space_above(true).icon(IconSpec::svg(IconId::new(item.icon)));
+    if let Some(chip) = availability_chip(item.availability) {
+        row = row.trailing_field(Badge::new(chip).variant(Variant::look(Emphasis::Soft, Tone::Neutral)), |_| {});
+    }
+    if ready { row.hue(data_hue(g), HueTarget::Icon) } else { row.ink(RowInk::Dimmed).tooltip(tl!("Not available yet").to_owned()) }
+}
+
+/// The chip beside a tool in a tool group: none for a tool that works or is still planned, "AI"
+/// for one that needs a provider (#1839).
+pub(super) fn availability_chip(a: Availability) -> Option<String> {
+    match a {
+        Availability::Ready | Availability::Planned(_) => None,
+        Availability::Provider => Some("AI".to_string()),
     }
 }
 
@@ -192,7 +194,7 @@ fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) 
         return;
     }
     if g.id == "measure" {
-        crate::measure_ui::panel(app, ui);
+        Stack::new().fill().scroll(Scroll::vertical()).show(ui, |ui, _| crate::measure_ui::panel(app, ui));
         return;
     }
     // Add a stamp: the palette.
@@ -289,20 +291,23 @@ pub(crate) fn footer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         return;
     }
     let marks = app.active_ids().and_then(|(_, id)| app.session.get(id)).map_or(0, |d| d.redaction_marks());
-    if marks > 0 {
-        caption_row(
-            ui,
-            &if marks == 1 { crate::i18n::fmt(tl!("1 mark"), &[]) } else { crate::i18n::fmt(tl!("{n} marks"), &[("n", &marks.to_string())]) },
-            false,
-        );
-    }
     let mut run = None;
-    if Button::new(tl!("Clear all").to_owned()).enabled(marks > 0).show(ui).clicked() {
-        run = Some("redact.clear");
-    }
-    if Button::new(tl!("Redact all").to_owned()).enabled(marks > 0).show(ui).clicked() {
-        run = Some("redact.apply");
-    }
+    // Let the count and actions wrap at their natural widths before the dock shortens their labels.
+    let _ = Row::new().fill_width().align(RowAlign::End).wrap(true).show(ui, |ui, _| {
+        if marks > 0 {
+            caption_row(
+                ui,
+                &if marks == 1 { crate::i18n::fmt(tl!("1 mark"), &[]) } else { crate::i18n::fmt(tl!("{n} marks"), &[("n", &marks.to_string())]) },
+                false,
+            );
+        }
+        if Button::new(tl!("Clear all").to_owned()).enabled(marks > 0).show(ui).clicked() {
+            run = Some("redact.clear");
+        }
+        if Button::new(tl!("Redact all").to_owned()).enabled(marks > 0).show(ui).clicked() {
+            run = Some("redact.apply");
+        }
+    });
     if let Some(cmd) = run {
         app.run_command(ui.ctx(), cmd);
     }
