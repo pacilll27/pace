@@ -3,8 +3,6 @@ name: Web package
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main, deploy/web-auto-ocr-no-banner]
 
 permissions:
   contents: write
