@@ -84,16 +84,20 @@ copy_font_licences() {
   done
 }
 
-# Fetch the OCR models into a package directory (#103): `cargo xtask models DEST` downloads every
+# Fetch the OCR models into a package directory (#103): `cargo xtask models` downloads every
 # ATTRIBUTION.toml `kind = "model"` file, verified by SHA-256, with its licence text and an
 # ATTRIBUTION.txt crediting them. DEST must be where pdfcraft_ocr::Models::dirs_beside_exe looks
 # from the installed executable. Nothing here names a model file, so a model added to the manifest
-# later ships without changing the packaging.
+# later ships without changing the packaging. The verified files stay in assets/models so a later
+# package, or a CI cache of that directory, does not download them again.
 stage_models() {
   local dest="$1"
   mkdir -p "$dest"
   dest="$(cd "$dest" && pwd)"
-  (cd "$ROOT" && cargo xtask models "$dest")
+  (cd "$ROOT" && cargo xtask models)
+  if [[ "$dest" != "$ROOT/assets/models" ]]; then
+    cp -a "$ROOT/assets/models/." "$dest/"
+  fi
   rm -f "$dest"/*.part
   if ! ls "$dest"/*.LICENCE.txt >/dev/null 2>&1 || [[ ! -s "$dest/ATTRIBUTION.txt" ]]; then
     echo "error: no OCR models in $dest after cargo xtask models" >&2
