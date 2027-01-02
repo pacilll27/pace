@@ -86,3 +86,24 @@ For the crates you changed: `cargo fmt --check`, `cargo clippy -p <crate> -- -D 
 - Page modules register `PagePart`s (`canvas/page_parts.rs`) and act through the tool host (`canvas/page_tools.rs`). Keys and clipboard events are commands and tool claims, and the framework blocks both while a modal is open.
 - Large binary test oracles live in storytold/photocraft-corpus, not here; `cargo xtask corpus` fetches the pdf.js corpus pinned by commit and SHA-256.
 - Screenshots: `cargo xtask screenshots`; contributor credits: `docs/contributors.md`.
+
+## PACE fork
+
+This checkout is the PACE web-deploy fork of PdfCraft. Read this section before merging upstream or changing the web build. `CLAUDE.md` already points agents at this file.
+
+Keep these fork changes when merging `storytold/pdfcraft`:
+
+- Visible product name is PACE. The browser tab title stays the one in `apps/pdfcraft-web/index.html`.
+- Home has no ArtCraft community card. The title bar has no Discord button.
+- Planned-only and AI tool groups stay hidden. Help shows the running version.
+- Opening a document on the web queues Recognize Text for pages that have no text.
+- The only GitHub workflow is `.github/workflows/web-package.yml`. Do not restore upstream CI, release, or Sonar workflows.
+- On the web, a save asks through `Files::save` with the finished bytes. `Files::pick` of a save is refused with "the browser saves through Files::save". `Picked::Downloaded` is a successful save.
+
+After a merge or a web save change, compile the wasm app before calling the build fixed:
+
+```sh
+cargo check -p pdfcraft-web --target wasm32-unknown-unknown
+```
+
+The web zip is built only by the **Web package** workflow. A desktop `cargo check` does not prove the web deploy compiles.

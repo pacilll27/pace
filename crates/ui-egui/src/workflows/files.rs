@@ -997,16 +997,18 @@ impl PdfCraftApp {
             let ext = std::path::Path::new(&name).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
             let format = pdfcraft_engine::DataFormat::from_extension(&ext).unwrap_or(pdfcraft_engine::DataFormat::Xfdf);
             match self.session.export_data(id, format, comments, fields) {
-                Ok(bytes) => self.save_bytes(request, bytes, move |app, _, picked| match PdfCraftApp::save_place(&picked) {
-                    Some(place) => app.notify_fmt("Exported to {path}", &[("path", &place)]),
-                    None => {
-                        if let Picked::Failed(e) = picked {
-                            app.notify_fmt("Couldn't write {name}: {e}", &[("name", &name), ("e", &e)]);
+                Ok(bytes) => {
+                    self.save_bytes(request, bytes, move |app, _, picked| match PdfCraftApp::save_place(&picked) {
+                        Some(place) => app.notify_fmt("Exported to {path}", &[("path", &place)]),
+                        None => {
+                            if let Picked::Failed(e) = picked {
+                                app.notify_fmt("Couldn't write {name}: {e}", &[("name", &name), ("e", &e)]);
+                            }
                         }
-                    }
-                }),
+                    });
+                }
                 Err(e) => self.notify_error(e),
-            };
+            }
             return;
         }
         self.pick_file(request, None, move |app, ctx, picked| {
