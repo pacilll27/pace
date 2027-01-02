@@ -230,11 +230,23 @@ impl PdfCraftApp {
             .and_then(|(_, id)| self.session.get(id))
             .map_or_else(String::new, |d| d.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string());
         let name = format!("{stem} area.png");
-        self.pick_first(PickRequest::save("snapshot").file_name(name).filter("PNG", &["png"]), None, move |app, _, path| {
-            match craft::atomic::atomic_write(&path, &png) {
-                Ok(()) => app.notify_fmt("Exported to {path}", &[("path", &path.display().to_string())]),
-                Err(e) => app.notify_fmt("Couldn't write {name}: {e}", &[("name", &path.display().to_string()), ("e", &e.to_string())]),
-            }
+        let request = PickRequest::save("snapshot").file_name(name.clone()).filter("PNG", &["png"]);
+        // The browser save picker needs the PNG bytes. A bare Save pick is refused, and there is
+        // no path for `atomic_write` to use.
+        if self.host.files().browser_saves() {
+            self.save_bytes(request, png, move |app, _, picked| match crate::PdfCraftApp::save_place(&picked) {
+                Some(place) => app.notify_fmt("Exported to {path}", &[("path", &place)]),
+                None => {
+                    if let craft::host::Picked::Failed(e) = picked {
+                        app.notify_fmt("Couldn't write {name}: {e}", &[("name", &name), ("e", &e)]);
+                    }
+                }
+            });
+            return;
+        }
+        self.pick_first(request, None, move |app, _, path| match craft::atomic::atomic_write(&path, &png) {
+            Ok(()) => app.notify_fmt("Exported to {path}", &[("path", &path.display().to_string())]),
+            Err(e) => app.notify_fmt("Couldn't write {name}: {e}", &[("name", &path.display().to_string()), ("e", &e.to_string())]),
         });
     }
 
@@ -332,6 +344,33 @@ mod tests {
             let side = (w * scale).ceil().max((h * scale).ceil());
             assert!(side <= SNAPSHOT_MAX_SIDE + 1.0, "{on_screen} on {w} × {h}: {side} pixels");
         }
+    }
+
+    /// Save as image on the web hands the PNG to the browser save.
+    #[test]
+    fn snapshot_png_on_the_web_saves_the_finished_image() {
+        use std::sync::Arc;
+
+        use craft::host::{Host, Picked, ScriptedFiles};
+
+        let out = std::path::PathBuf::from("notes area.png");
+        let files = Arc::new(ScriptedFiles::answering([Picked::Saved { path: out.clone(), file_type: None }]).in_browser());
+        let host = Arc::new(Host::builder(crate::APP_INFO).files(files.clone()).build());
+        let mut app = crate::PdfCraftApp::for_unit_tests_on(host);
+        let ctx = egui::Context::default();
+        app.set_option(&ctx, "language", "en").unwrap();
+        let pdf = pdfcraft_testkit::Pdf::new()
+            .obj("<< /Type /Catalog /Pages 2 0 R >>")
+            .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>")
+            .obj("<< /Type /Page /Parent 2 0 R >>")
+            .build();
+        app.open_bytes(&ctx, "notes.pdf", None, pdf).unwrap();
+        let index = app.active.expect("the document is open");
+        app.save_snapshot_image(&ctx, index, 0, [10.0, 10.0, 80.0, 60.0]);
+        app.process_picks(&ctx);
+        let png = files.file(&out).expect("the browser save keeps the PNG");
+        assert!(png.starts_with(b"\x89PNG"), "saved bytes are a PNG");
+        assert_eq!(files.requests()[0].file_name.as_deref(), Some("notes area.png"));
     }
 
     #[test]

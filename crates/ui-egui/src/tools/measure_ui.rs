@@ -948,6 +948,28 @@ fn export_csv(app: &mut PdfCraftApp) {
                 )
             });
             let request = PickRequest::save("measurements").file_name("measurements.csv").filter("CSV", &["csv"]);
+            // The browser save picker needs the CSV bytes. A bare Save pick is refused.
+            if app.host.files().browser_saves() {
+                let bytes = csv.into_bytes();
+                app.save_bytes(request, bytes, move |app: &mut PdfCraftApp, _: &egui::Context, picked: Picked| {
+                    match PdfCraftApp::save_place(&picked) {
+                        Some(_) => {
+                            let done =
+                                if matches!(picked, Picked::Downloaded(_)) { tl!("Downloaded measurements.") } else { tl!("Saved measurements.") };
+                            app.notify(done);
+                            if let Some(incomplete) = incomplete {
+                                app.notify(incomplete);
+                            }
+                        }
+                        None => {
+                            if let Picked::Failed(e) = picked {
+                                app.notify(e);
+                            }
+                        }
+                    }
+                });
+                return;
+            }
             app.pick_file(request, None, move |app: &mut PdfCraftApp, _: &egui::Context, picked: Picked| {
                 let Some(path) = picked.first_path() else { return };
                 // Through the files service whatever the answer: it holds an agent's export to the agent folders, also when
@@ -1048,6 +1070,23 @@ mod tests {
             let notices = format!("{:?}", app.posted_notices);
             assert_eq!(notices.contains("Incomplete export"), cut, "{areas} areas: {notices}");
         }
+    }
+
+    /// The browser cannot ask where to save before the CSV exists.
+    #[test]
+    fn measurement_csv_on_the_web_saves_the_finished_file() {
+        let out = std::path::PathBuf::from("measurements.csv");
+        let files = Arc::new(craft::host::ScriptedFiles::answering([Picked::Saved { path: out.clone(), file_type: None }]).in_browser());
+        let host = Arc::new(Host::builder(crate::APP_INFO).files(files.clone()).build());
+        let mut app = PdfCraftApp::for_unit_tests_on(host);
+        let ctx = egui::Context::default();
+        app.set_option(&ctx, "language", "en").unwrap();
+        app.open_bytes(&ctx, "plan.pdf", None, distances_around_areas(0)).unwrap();
+        export_csv(&mut app);
+        app.process_picks(&ctx);
+        let csv = String::from_utf8(files.file(&out).expect("the browser save keeps the CSV")).unwrap();
+        assert!(csv.lines().count() >= 2, "{csv}");
+        assert!(format!("{:?}", app.posted_notices).contains("Saved measurements"), "{:?}", app.posted_notices);
     }
 
     /// A snapping read queue that runs a job only when the test says so.

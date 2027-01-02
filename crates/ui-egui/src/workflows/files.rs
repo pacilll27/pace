@@ -886,6 +886,18 @@ impl PdfCraftApp {
         if let Some(folder) = crate::export_ui::export_start_folder(doc_path.as_deref(), &self.export_folders, fallback.as_deref()) {
             request = request.directory(folder);
         }
+        // The browser save picker needs the finished bytes. A bare Save pick is refused.
+        if self.host.files().browser_saves() {
+            self.save_bytes(request, bytes, move |app, _, picked| match PdfCraftApp::save_place(&picked) {
+                Some(place) => app.notify_fmt("Exported to {path}", &[("path", &place)]),
+                None => {
+                    if let Picked::Failed(e) = picked {
+                        app.notify_fmt("Couldn't write {name}: {e}", &[("name", &format!("{stem}.{ext}")), ("e", &e)]);
+                    }
+                }
+            });
+            return;
+        }
         self.pick_file(request, None, move |app, _, picked| {
             let Some(path) = picked.first_path() else { return };
             if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -920,11 +932,28 @@ impl PdfCraftApp {
         };
         let count = files.len();
         let request = PickRequest::save("export.data").title(tl!("Save the spreadsheet")).filter("CSV", &["csv"]).file_name("report.csv");
+        let report = move |app: &mut PdfCraftApp, place: String| {
+            if count == 1 {
+                app.notify_fmt("Merged 1 file into {path}", &[("path", &place)]);
+            } else {
+                app.notify_fmt("Merged {n} files into {path}", &[("n", &count.to_string()), ("path", &place)]);
+            }
+        };
+        if self.host.files().browser_saves() {
+            self.save_bytes(request, csv.into_bytes(), move |app, _, picked| match PdfCraftApp::save_place(&picked) {
+                Some(place) => report(app, place),
+                None => {
+                    if let Picked::Failed(e) = picked {
+                        app.notify_fmt("Couldn't write {name}: {e}", &[("name", "report.csv"), ("e", &e)]);
+                    }
+                }
+            });
+            return;
+        }
         self.pick_file(request, None, move |app, _, picked| {
             let Some(path) = picked.first_path() else { return };
             match app.host.files().write(&path, csv.as_bytes(), WriteIntent::SaveAs) {
-                Ok(_) if count == 1 => app.notify_fmt("Merged 1 file into {path}", &[("path", &path.display().to_string())]),
-                Ok(_) => app.notify_fmt("Merged {n} files into {path}", &[("n", &count.to_string()), ("path", &path.display().to_string())]),
+                Ok(_) => report(app, path.display().to_string()),
                 Err(e) => app.notify_fmt("Couldn't write {name}: {e}", &[("name", &path.display().to_string()), ("e", &e.to_string())]),
             }
         });
@@ -961,6 +990,24 @@ impl PdfCraftApp {
         };
         if let Some(folder) = crate::export_ui::export_start_folder(doc_path.as_deref(), &self.export_folders, fallback.as_deref()) {
             request = request.directory(folder);
+        }
+        // The browser cannot choose the format by a later file name: the suggested name is the format.
+        if self.host.files().browser_saves() {
+            let name = request.file_name.clone().unwrap_or_else(|| format!("{stem}.xfdf"));
+            let ext = std::path::Path::new(&name).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+            let format = pdfcraft_engine::DataFormat::from_extension(&ext).unwrap_or(pdfcraft_engine::DataFormat::Xfdf);
+            match self.session.export_data(id, format, comments, fields) {
+                Ok(bytes) => self.save_bytes(request, bytes, move |app, _, picked| match PdfCraftApp::save_place(&picked) {
+                    Some(place) => app.notify_fmt("Exported to {path}", &[("path", &place)]),
+                    None => {
+                        if let Picked::Failed(e) = picked {
+                            app.notify_fmt("Couldn't write {name}: {e}", &[("name", &name), ("e", &e)]);
+                        }
+                    }
+                }),
+                Err(e) => self.notify_error(e),
+            };
+            return;
         }
         self.pick_file(request, None, move |app, ctx, picked| {
             let Some(path) = picked.first_path() else { return };
@@ -1057,5 +1104,75 @@ mod tests {
         let listed = app.installed_document_fonts(false).expect("the scan ended");
         assert!(listed.files.is_empty());
         assert_eq!(jobs.waiting(), 0, "no second scan is started");
+    }
+
+    fn text_pdf() -> Vec<u8> {
+        let content = "BT /F1 12 Tf 20 250 Td (Harbour board) Tj ET\n";
+        let objs = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 300 300] >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+            format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ];
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, o) in objs.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+        for o in offsets {
+            out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+        out
+    }
+
+    fn browser_app(files: Arc<ScriptedFiles>) -> (PdfCraftApp, egui::Context) {
+        let mut app = app_with(files, Arc::new(ManualJobs::new()));
+        let ctx = egui::Context::default();
+        app.open_bytes(&ctx, "notes.pdf", None, text_pdf()).unwrap();
+        (app, ctx)
+    }
+
+    /// A browser Save pick is refused, so an Office export hands over the finished file.
+    #[test]
+    fn office_export_on_the_web_saves_the_finished_file() {
+        let out = PathBuf::from("notes.html");
+        let files = Arc::new(ScriptedFiles::answering([Picked::Saved { path: out.clone(), file_type: None }]).in_browser());
+        let (mut app, ctx) = browser_app(files.clone());
+        app.export_office_dialog(&ctx, pdfcraft_engine::compare::OfficeFormat::Html);
+        app.process_picks(&ctx);
+        let html = files.file(&out).expect("the browser save keeps the HTML export");
+        assert!(String::from_utf8_lossy(&html).contains("Harbour board"), "{}", String::from_utf8_lossy(&html));
+        assert_eq!(files.requests()[0].file_name.as_deref(), Some("notes.html"));
+    }
+
+    /// The merged spreadsheet is ready before the browser is asked to save it.
+    #[test]
+    fn merged_form_csv_on_the_web_saves_the_spreadsheet() {
+        let out = PathBuf::from("report.csv");
+        let files = Arc::new(ScriptedFiles::answering([Picked::Saved { path: out.clone(), file_type: None }]).in_browser());
+        let (mut app, ctx) = browser_app(files.clone());
+        let xfdf = br#"<?xml version="1.0" encoding="UTF-8"?><xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve"><fields><field name="greeting"><value>Harbour</value></field></fields></xfdf>"#;
+        app.merge_data_files(vec![("form.xfdf".into(), xfdf.to_vec())]);
+        app.process_picks(&ctx);
+        let csv = String::from_utf8(files.file(&out).expect("the browser save keeps the CSV")).unwrap();
+        assert!(csv.contains("Harbour"), "{csv}");
+    }
+
+    /// Form data uses the suggested XFDF name, because the browser save cannot pick a format later.
+    #[test]
+    fn form_data_export_on_the_web_saves_xfdf() {
+        let out = PathBuf::from("notes.xfdf");
+        let files = Arc::new(ScriptedFiles::answering([Picked::Saved { path: out.clone(), file_type: None }]).in_browser());
+        let (mut app, ctx) = browser_app(files.clone());
+        app.export_data_dialog(&ctx, false, true);
+        app.process_picks(&ctx);
+        let xfdf = String::from_utf8(files.file(&out).expect("the browser save keeps the form data")).unwrap();
+        assert!(xfdf.contains("<xfdf"), "{xfdf}");
+        assert_eq!(files.requests()[0].file_name.as_deref(), Some("notes.xfdf"));
     }
 }

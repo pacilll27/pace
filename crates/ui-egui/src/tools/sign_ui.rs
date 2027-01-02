@@ -554,6 +554,53 @@ impl PdfCraftApp {
         let name = self.session.get(doc_id).map(|d| d.name.clone()).unwrap_or_default();
         let folder = self.session.get(doc_id).and_then(|d| d.path.clone());
         let stem = name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string();
+        let mut request = PickRequest::save(FilePurpose::SignedCopy.key()).file_name(format!("{stem}_signed.pdf")).filter("PDF", &["pdf"]);
+        if let Some(parent) = folder.as_deref().and_then(|p| std::path::Path::new(p).parent()) {
+            request = request.default_directory(parent);
+        }
+        // The browser save picker needs the signed bytes. The open document changes only after
+        // that save lands, so a cancelled save leaves the file unsigned.
+        if self.host.files().browser_saves() {
+            if !self.commit_typing_in(ctx, doc_id) {
+                return Err(String::new());
+            }
+            let field = opts.field.clone();
+            let signed = match self.session.sign(doc_id, &id, opts) {
+                Ok(signed) => signed,
+                Err(e) => return Err(e.to_string()),
+            };
+            self.save_bytes(request, signed.as_ref().clone(), move |app, ctx, picked| {
+                let Some(place) = Self::save_place(&picked) else {
+                    if let craft::host::Picked::Failed(e) = picked {
+                        app.notify_fmt("Could not save: {e}", &[("e", &e)]);
+                    }
+                    return;
+                };
+                app.presign = None;
+                let old_path = app.session.get(doc_id).and_then(|d| d.path.clone());
+                if let Err(e) = app.session.mark_signed(doc_id, signed, Some(place.clone())) {
+                    app.notify(e.to_string());
+                    return;
+                }
+                app.move_export_folder(old_path.as_deref().map(std::path::Path::new), PathBuf::from(place.clone()));
+                app.clear_redaction_counts(doc_id);
+                let after = field.as_deref().and_then(|f| app.session.run_sign_event(doc_id, f, pdfcraft_engine::js::SignEvent::After).err());
+                let said = app.session.take_js_output(doc_id);
+                app.sign_graphic = choice;
+                for view in app.views.iter_mut().filter(|v| v.id == doc_id) {
+                    view.invalidate_content();
+                    view.imported_image_baseline = None;
+                    view.imported_image_dirty.set(None);
+                }
+                app.set_right(Some(crate::RightPanel::Signatures));
+                app.notify_fmt("Signed and saved to {path}", &[("path", &place)]);
+                app.handle_js(ctx, doc_id, said);
+                if let Some(e) = after {
+                    app.notify_fmt("Signed and saved, but the form's postSign script couldn't finish: {e}", &[("e", &e.to_string())]);
+                }
+            });
+            return Ok(());
+        }
         let sign_and_save = move |app: &mut Self, ctx: &egui::Context, path: PathBuf| -> Result<(), String> {
             // Sign what was typed while the save panel was open, too (#166); a refused value
             // has said why already.
@@ -609,10 +656,6 @@ impl PdfCraftApp {
         // The signature's page, rectangle and field refer to the document as it is now:
         // the pick is dropped (with a notice) if it is edited or switched away from
         // meanwhile. An error after the pick arrives as a notice.
-        let mut request = PickRequest::save(FilePurpose::SignedCopy.key()).file_name(format!("{stem}_signed.pdf")).filter("PDF", &["pdf"]);
-        if let Some(parent) = folder.as_deref().and_then(|p| std::path::Path::new(p).parent()) {
-            request = request.default_directory(parent);
-        }
         let target = self.pick_target(Some(doc_id));
         self.pick_first(request, target, move |app: &mut Self, ctx: &egui::Context, path: PathBuf| {
             if let Err(e) = sign_and_save(app, ctx, path)

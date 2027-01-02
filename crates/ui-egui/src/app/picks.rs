@@ -49,6 +49,18 @@ impl PdfCraftApp {
         id
     }
 
+    /// Where a finished save put the file: the chosen path, or the name of a browser download.
+    /// A download is a completed save; [`Picked::first_path`] leaves it out because the page holds
+    /// no file to reopen.
+    pub(crate) fn save_place(picked: &Picked) -> Option<String> {
+        match picked {
+            Picked::Paths(paths) => paths.first().map(|path| path.display().to_string()),
+            Picked::Saved { path, .. } => Some(path.display().to_string()),
+            Picked::Downloaded(name) => Some(name.clone()),
+            Picked::Cancelled | Picked::Unavailable(_) | Picked::Failed(_) | Picked::Contents(_) => None,
+        }
+    }
+
     /// Hand finished `bytes` to the host's save, and run `then` with the answer on the pass that
     /// takes it. The browser refuses a save asked through [`Self::pick_file`]: its save picker
     /// needs the bytes.
